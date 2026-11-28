@@ -1,0 +1,78 @@
+name: OpenEnv harness cleanup full CI
+
+on:
+  push:
+    branches: [ci/openenv-harness-close-matrix-20261129]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  UV_VERSION: "0.9.3"
+  UV_PYTHON: "3.12"
+
+jobs:
+  upstream-hooks:
+    if: github.repository == 'GoldArowana/OpenEnv'
+    name: Upstream Python 3.12 CI (${{ matrix.revision.name }})
+    timeout-minutes: 22
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        revision:
+          - name: exact upstream baseline
+            sha: aa392b106f941df99b3e47066426a6af285717c5
+            tree: 5a3e5a3e59b2c785b0a4ef4a3568a78f5eea6e23
+          - name: exact reviewed candidate
+            sha: be2c93c7f806a22232131efd830337034fadd8ef
+            tree: 489be165957aaeffd1900b0e9426ec4ca10eb083
+
+    steps:
+      - name: Checkout verified source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ matrix.revision.sha }}
+          persist-credentials: false
+
+      - name: Verify source commit and tree
+        id: verify
+        env:
+          EXPECTED_SHA: ${{ matrix.revision.sha }}
+          EXPECTED_TREE: ${{ matrix.revision.tree }}
+        run: |
+          sha="$(git rev-parse HEAD)"
+          tree="$(git rev-parse 'HEAD^{tree}')"
+          test "$sha" = "$EXPECTED_SHA"
+          test "$tree" = "$EXPECTED_TREE"
+          test -z "$(git status --porcelain --untracked-files=no)"
+          printf 'quality_source openenv/OpenEnv %s %s\n' "$sha" "$tree"
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+        with:
+          version: ${{ env.UV_VERSION }}
+
+      - name: Set up Python 3.12
+        run: uv python install 3.12
+
+      - name: Install dependencies as in upstream (.github/workflows/test.yml)
+        id: deps
+        run: |
+          uv sync --all-extras
+          uv pip install pytest pytest-asyncio numpy nltk smolagents python-chess moonfish \
+            langdetect "math-verify[antlr4_13_2]" datasets open_spiel "textarena==0.7.4"
+
+      - name: Run tests
+        run: |
+          uv run pytest tests/ \
+            --ignore=tests/envs/test_browsergym_environment.py \
+            --ignore=tests/envs/test_dipg_environment.py \
+            --ignore=tests/envs/test_websearch_environment.py \
+            --ignore=tests/envs/test_sql_optim_environment.py \
+            -m "not integration and not network and not docker" \
+            -v \
+            --tb=short
+        env:
+          PYTHONPATH: src:envs
