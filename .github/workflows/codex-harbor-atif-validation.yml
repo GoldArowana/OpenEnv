@@ -1,0 +1,64 @@
+name: OpenEnv Harbor ATIF candidate validation
+
+on:
+  push:
+    branches: [codex-ci/harbor-atif-20261203]
+
+permissions: {}
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    env:
+      PYTHONPATH: src:envs
+      SOURCE_HEAD: ee4829a3df00a2e11c7015ea97056e262112b7b5
+      SOURCE_TREE: 2b1240e7488ed84a4699dba7dec636cc6cf4c27b
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: GoldArowana/OpenEnv
+          ref: ee4829a3df00a2e11c7015ea97056e262112b7b5
+          persist-credentials: false
+      - name: Confirm source identity
+        run: |
+          set -eu
+          test "$GITHUB_REPOSITORY" = "GoldArowana/OpenEnv"
+          test "$(git rev-parse HEAD)" = "$SOURCE_HEAD"
+          test "$(git rev-parse HEAD^{tree})" = "$SOURCE_TREE"
+          printf 'quality_source openenv/OpenEnv %s %s\n' "$SOURCE_HEAD" "$SOURCE_TREE"
+          printf 'validation_event %s %s\n' "$GITHUB_REF" "$GITHUB_SHA"
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d
+        with:
+          version: "0.9.3"
+      - name: Install dependencies as in the upstream test workflow
+        run: |
+          uv python install 3.12
+          uv sync --all-extras
+          uv pip install pytest pytest-asyncio numpy nltk smolagents python-chess moonfish \
+            langdetect "math-verify[antlr4_13_2]" datasets open_spiel "textarena==0.7.4" ruff usort
+          git diff HEAD --exit-code
+      - name: Run Harbor source tests
+        run: uv run pytest tests/envs/test_harbor_reconcile.py -v --tb=short
+      - name: Lint the touched files
+        run: |
+          uv run usort check src/openenv/harbor/atif.py tests/envs/test_harbor_reconcile.py
+          uv run ruff format --check src/openenv/harbor/atif.py tests/envs/test_harbor_reconcile.py
+          uv run ruff check src/openenv/harbor/atif.py tests/envs/test_harbor_reconcile.py
+      - name: Run the standard CPU test suite
+        run: |
+          uv run pytest tests/ \
+            --ignore=tests/envs/test_browsergym_environment.py \
+            --ignore=tests/envs/test_dipg_environment.py \
+            --ignore=tests/envs/test_websearch_environment.py \
+            --ignore=tests/envs/test_sql_optim_environment.py \
+            -m "not integration and not network and not docker" \
+            -v --tb=short
+      - name: Confirm source bytes after validation
+        if: always()
+        run: |
+          test "$(git rev-parse HEAD)" = "$SOURCE_HEAD"
+          test "$(git rev-parse HEAD^{tree})" = "$SOURCE_TREE"
+          git diff HEAD --exit-code
